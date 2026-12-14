@@ -47,6 +47,13 @@ type Config struct {
 	TemplateVariableHeaders map[string]string `json:"template_variable_headers"`
 
 	SetUpstreamHeaders bool `json:"set_upstream_headers"`
+
+	// ConversationIDHeader names the request header carrying the conversation
+	// id recorded as gen_ai.conversation.id (default x-conversation-id).
+	ConversationIDHeader string `json:"conversation_id_header"`
+	// CaptureContent records prompts and completions on LLM spans. Requires
+	// ai-proxy logging.log_payloads = true. Off by default: content may be PHI.
+	CaptureContent bool `json:"capture_content"`
 }
 
 // New is the constructor Kong's plugin server calls for each plugin instance
@@ -72,6 +79,7 @@ func (c Config) withDefaults() Config {
 	def(&c.OnError, PolicyPassthrough)
 	def(&c.AgentContextKind, "agent")
 	def(&c.UserContextKind, "user")
+	def(&c.ConversationIDHeader, "x-conversation-id")
 	return c
 }
 
@@ -84,5 +92,6 @@ func (c *Config) Access(kong *pdk.PDK) {
 // Log is the Kong log-phase handler. There is deliberately no Response
 // handler: in a Go plugin it forces buffered proxying, which breaks streaming.
 func (c *Config) Log(kong *pdk.PDK) {
-	c.log(pdkAdapter{kong}, defaultDeps())
+	cfg := c.withDefaults()
+	cfg.log(pdkAdapter{kong}, defaultDeps())
 }

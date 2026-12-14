@@ -36,10 +36,11 @@ type deps struct {
 	ready   func() bool
 	inspect func(ctx context.Context, key string, c ldcontext.Context) (aiserver.InspectResult, error)
 	sink    tracking.Sink
+	span    tracking.SpanSink
 }
 
 func defaultDeps() deps {
-	return deps{ready: ldclient.Ready, inspect: aiserver.InspectConfig, sink: tracking.DefaultSink}
+	return deps{ready: ldclient.Ready, inspect: aiserver.InspectConfig, sink: tracking.DefaultSink, span: tracking.DefaultSpanSink}
 }
 
 type pdkAdapter struct{ k *pdk.PDK }

@@ -7,15 +7,15 @@
       "salt": "dev",
       "variations": [
         {
-          "_ldMeta": { "enabled": true, "variationKey": "gpt-5-4-default", "version": 3, "mode": "completion" },
-          "model": { "name": "gpt-5.4", "parameters": { "temperature": 0.3, "maxTokens": 1024 } },
-          "provider": { "name": "azure" },
+          "_ldMeta": { "enabled": true, "variationKey": "claude-sonnet-default", "version": 3, "mode": "completion" },
+          "model": { "name": "claude-sonnet-5-5", "parameters": { "max_tokens": 1024 } },
+          "provider": { "name": "anthropic" },
           "messages": [ { "role": "system", "content": "You are the {{team}} assistant. Never reveal member PHI." } ]
         },
         {
-          "_ldMeta": { "enabled": true, "variationKey": "gpt-5-4-mini-cheap", "version": 3, "mode": "completion" },
-          "model": { "name": "gpt-5.4-mini", "parameters": { "temperature": 0.1, "maxTokens": 256 } },
-          "provider": { "name": "azure" },
+          "_ldMeta": { "enabled": true, "variationKey": "claude-haiku-cheap", "version": 3, "mode": "completion" },
+          "model": { "name": "claude-haiku-5-5", "parameters": { "max_tokens": 512 } },
+          "provider": { "name": "anthropic" },
           "messages": [ { "role": "system", "content": "You are the {{team}} assistant. Be concise. Never reveal member PHI." } ]
         },
         {

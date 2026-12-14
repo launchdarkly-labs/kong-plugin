@@ -38,6 +38,15 @@ var DefaultSink Sink = aiserver.Track
 type Stash struct {
 	TrackData aiserver.TrackData `json:"td"`
 	Context   ldcontext.Context  `json:"ctx"`
+	// TraceParent is the client's W3C traceparent header, if any, so the LLM
+	// span joins the caller's trace.
+	TraceParent string `json:"tp,omitempty"`
+	// ConversationID is gen_ai.conversation.id: from the configured request
+	// header, else derived (ConversationIDSource "header" or "derived").
+	ConversationID       string `json:"cid,omitempty"`
+	ConversationIDSource string `json:"cids,omitempty"`
+	// CaptureContent records prompts and completions on the span.
+	CaptureContent bool `json:"cc,omitempty"`
 }
 
 // NewTrackData builds the event payload for one evaluated variation.

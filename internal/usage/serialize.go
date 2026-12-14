@@ -18,7 +18,23 @@ type Usage struct {
 	LatencyMs     float64 // LLM latency if Kong reported it, else upstream latency
 	Provider      string
 	ResponseModel string
+	RequestModel  string
 	FoundAI       bool // an ai analytics block was present
+
+	// StartedAtMs is when Kong received the request (epoch ms) and RequestMs
+	// how long Kong took end to end; together they time the LLM span.
+	StartedAtMs float64
+	RequestMs   float64
+
+	// TimeToFirstTokenMs is Kong's measured time to the first response token.
+	TimeToFirstTokenMs float64
+
+	// RequestPayload / ResponsePayload are the OpenAI-format bodies Kong
+	// records when ai-proxy has logging.log_payloads = true ("" otherwise).
+	// The request is the body after this plugin rewrote it; the response is
+	// assembled by Kong even for streamed calls.
+	RequestPayload  string
+	ResponsePayload string
 }
 
 type logEntry struct {
@@ -26,14 +42,20 @@ type logEntry struct {
 		Status int `json:"status"`
 	} `json:"response"`
 	Latencies struct {
-		Proxy float64 `json:"proxy"`
+		Proxy   float64 `json:"proxy"`
+		Request float64 `json:"request"`
 	} `json:"latencies"`
-	AI map[string]json.RawMessage `json:"ai"`
+	StartedAt float64                    `json:"started_at"`
+	AI        map[string]json.RawMessage `json:"ai"`
 }
 
 type aiBlock struct {
-	Usage map[string]any `json:"usage"`
-	Meta  map[string]any `json:"meta"`
+	Usage   map[string]any `json:"usage"`
+	Meta    map[string]any `json:"meta"`
+	Payload struct {
+		Request  string `json:"request"`
+		Response string `json:"response"`
+	} `json:"payload"`
 }
 
 // Parse reads a kong.log.serialize() JSON document.
@@ -46,7 +68,8 @@ func Parse(serialized string) (Usage, error) {
 	if err := json.Unmarshal([]byte(serialized), &e); err != nil {
 		return Usage{}, err
 	}
-	u := Usage{Status: e.Response.Status, LatencyMs: e.Latencies.Proxy}
+	u := Usage{Status: e.Response.Status, LatencyMs: e.Latencies.Proxy,
+		StartedAtMs: e.StartedAt, RequestMs: e.Latencies.Request}
 
 	var best *aiBlock
 	bestTokens := -1.0
@@ -76,6 +99,10 @@ func Parse(serialized string) (Usage, error) {
 	}
 	u.Provider, _ = best.Meta["provider_name"].(string)
 	u.ResponseModel, _ = best.Meta["response_model"].(string)
+	u.RequestModel, _ = best.Meta["request_model"].(string)
+	u.TimeToFirstTokenMs = num(best.Usage["time_to_first_token"])
+	u.RequestPayload = best.Payload.Request
+	u.ResponsePayload = best.Payload.Response
 	return u, nil
 }
 

@@ -31,4 +31,7 @@ func (c *Config) log(k kongAPI, d deps) {
 		st.TrackData.ProviderName = u.Provider
 	}
 	tracking.Report(d.sink, st, u)
+	if d.span != nil {
+		d.span(st, u)
+	}
 }

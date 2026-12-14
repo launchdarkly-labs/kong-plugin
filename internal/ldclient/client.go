@@ -93,7 +93,11 @@ func startFromFile(path string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	_, err = aiserver.InitWithClient(context.Background(), loggingClient{c, logger}, aiserver.InitOptions{SDKKey: "offline-dev"})
+	_, err = aiserver.InitWithClient(context.Background(), loggingClient{c, logger}, aiserver.InitOptions{
+		SDKKey: "offline-dev",
+		// No real project to send traces to; use a local collector if one is set.
+		OTLPEndpoint: orDefault(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), "http://127.0.0.1:4318"),
+	})
 	if err == nil {
 		logger.Warn("LaunchDarkly running OFFLINE from LD_DATA_FILE; metrics are logged, not sent", "path", path)
 	}
@@ -108,4 +112,11 @@ type loggingClient struct {
 func (l loggingClient) TrackMetric(key string, c ldcontext.Context, metric float64, data ldvalue.Value) error {
 	l.logger.Info("ld metric", "event", key, "value", metric, "context", c.String(), "data", data.JSONString())
 	return nil
+}
+
+func orDefault(v, d string) string {
+	if v == "" {
+		return d
+	}
+	return v
 }

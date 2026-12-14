@@ -46,6 +46,37 @@ judge results, not for this use. All of that code is in
 `internal/tracking`, so it can be swapped if a supported manual tracker ships.
 The new SDK has no time-to-first-token or feedback events, so neither is sent.
 
+### LLM observability (traces)
+`aiserver.InitClient` registers an OpenTelemetry tracer provider that exports to
+LaunchDarkly observability, tagged with your project (`launchdarkly.project_id`) and
+`service.name` = `LD_SERVICE_NAME`. In the Log phase, the plugin records one
+`chat <model>` client span per LLM call on that provider (`internal/tracking/spans.go`):
+
+- **Attributes:** the same ones the SDK puts on its own spans:
+  - `gen_ai.*`: model, provider and token usage.
+  - `launchdarkly.operation.type=gen_ai`, `launchdarkly.config.key`, `launchdarkly.variation.key` and `launchdarkly.run.id`, so the trace appears on the AI Config's trace view.
+  - `context.contextKeys.*` and a `feature_flag` event.
+- **Timing:** from Kong's clock (`started_at` plus the request latency).
+- **Trace parent:** if the client sent a W3C `traceparent` header, the span joins that trace.
+- **Failures:** upstream errors mark the span as an error.
+- **No HTTP attributes:** the span carries none, so LaunchDarkly classifies it as an LLM span rather than an HTTP span.
+
+**Conversations.** LaunchDarkly groups spans into conversations on `gen_ai.conversation.id`.
+- **From a header:** the plugin takes the ID from the `conversation_id_header` request header (default `x-conversation-id`). Agents should send one stable value per conversation.
+- **Derived:** without the header, it derives `kong-<hash>` from the caller's LaunchDarkly context and the conversation's first user message. Chat clients resend the transcript on every turn, so the turns stay grouped. `kong.conversation.id_source` says which method was used.
+
+**Transcripts** (`capture_content: true`, **off by default**). The span also gets:
+- `gen_ai.system_instructions`: the system prompt LaunchDarkly applied.
+- `gen_ai.input.messages`: the messages, including tool calls and tool results.
+- `gen_ai.output.messages`: the model's reply.
+
+These use LaunchDarkly's `parts` message format, built from the OpenAI-format payloads Kong records when ai-proxy has
+`logging.log_payloads: true`. That option is required, and Kong assembles the response for streamed calls as well. Two cautions:
+- **PHI:** prompts and completions are PHI-bearing data. They go to LaunchDarkly observability.
+- **Other log plugins:** `log_payloads` also exposes the payloads to every other log plugin on the route (http-log to Splunk, file-log and others).
+
+Enable capture only where that's acceptable. `dev/kong.yaml` turns it on for local testing.
+
 ## Build
 
 ```sh
@@ -152,6 +183,8 @@ $(headers.x-ld-model)`. The plugin always sets `x-ld-model` to the chosen model.
 | `user_key_header` | `x-user-id` | Adds a `user` context, making a multi-context. |
 | `context_attribute_headers` | `{}` | Map of request header to agent attribute name, for targeting rules. |
 | `template_variable_headers` | `{}` | Map of request header to `{{variable}}` name in the variation's messages. Placeholders with no value are left as written. |
+| `conversation_id_header` | `x-conversation-id` | Request header whose value becomes `gen_ai.conversation.id`. Without it, an ID is derived. |
+| `capture_content` | `false` | Record the system prompt, input and output messages on LLM spans. Requires ai-proxy `logging.log_payloads: true`. |
 | `set_upstream_headers` | `false` | Also send `x-ld-ai-config`, `x-ld-ai-variation` and `x-ld-ai-version` upstream, e.g. for the OTEL collector or Arize. |
 
 ## LaunchDarkly setup
@@ -164,21 +197,32 @@ $(headers.x-ld-model)`. The plugin always sets `x-ld-model` to the chosen model.
    use a **guarded rollout** to move traffic from one model to another, with automatic
    rollback on error rate or latency.
 
-## Local end-to-end test
+## Local end-to-end test (real LaunchDarkly + Anthropic)
+
+`dev/` runs Kong 3.16 with this plugin and OSS `ai-proxy` pointed at Anthropic (Kong translates the
+OpenAI-style chat body to the Messages API). Secrets live in
+`dev/.env`, which is gitignored:
 
 ```sh
-docker compose -f dev/docker-compose.yml up --build
-# PRM agent → targeting rule → gpt-5.4-mini variation
-curl -s localhost:8000/llm -H 'apikey: prm-agent-key' -H 'x-user-id: u-1' -H 'x-agent-team: PRM' \
-  -H 'content-type: application/json' -d '{"model":"x","messages":[{"role":"user","content":"hi"}]}' | jq -r '.choices[0].message.content' | jq .
-# Other agent → fallthrough → gpt-5.4 variation; and streaming:
-curl -sN localhost:8000/llm -H 'apikey: uais-agent-key' -H 'content-type: application/json' \
-  -d '{"model":"x","stream":true,"messages":[{"role":"user","content":"hi"}]}'
-docker compose -f dev/docker-compose.yml logs kong | grep 'ld metric'
+LD_SDK_KEY=sdk-...      # server-side key of the environment holding the gateway-llm AI Config
+LD_DATA_FILE=           # or /dev-config/flags.json to run LaunchDarkly offline
+ANTHROPIC_API_KEY=sk-ant-...   # an ANTHROPIC_API_KEY exported in your shell also works
 ```
-The mock LLM echoes the body it received, which shows the rewritten model, system prompt and
-parameters. Flags come from `dev/flags.json`. To use a real environment, set
-`LD_SDK_KEY` and `LD_DATA_FILE=` (empty).
+
+```sh
+docker compose -f dev/docker-compose.yml up --build -d
+# PRM agent: the targeting rule on agent.customId serves claude-haiku-5-5
+curl -s localhost:8000/llm -H 'apikey: prm-agent-key' -H 'x-user-id: u-1' -H 'x-agent-team: PRM' \
+  -H 'content-type: application/json' \
+  -d '{"model":"any","messages":[{"role":"user","content":"What is prior authorization?"}]}' | jq '{model, answer: .choices[0].message.content, usage}'
+# Other agent: the default variation serves claude-sonnet-5-5 (streaming)
+curl -sN localhost:8000/llm -H 'apikey: uais-agent-key' -H 'content-type: application/json' \
+  -d '{"model":"any","stream":true,"messages":[{"role":"user","content":"hi"}]}'
+```
+The client's `model` value doesn't matter: the plugin replaces it with the variation's model.
+Metrics appear on the AI Config's **Monitoring** tab in LaunchDarkly after about a minute.
+`LD_SDK_KEY` is read only from `dev/.env` (`env_file`), so a key exported in your shell for
+another project can't override it.
 
 ## Layout
 
@@ -192,7 +236,7 @@ internal/usage               parse Kong's AI analytics from the serialized log
 internal/tracking            $ld:ai:* events via aiserver.Track (isolated adapter)
 kong/plugins/.../schema.lua  Lua schema for Konnect
 deploy/                      kong.conf snippet, Konnect schema upload
-dev/                         docker-compose, decK config, flag file, mock LLM
+dev/                         docker-compose, decK config, offline flag file, .env (secrets)
 ```
 
 ## Known limitations

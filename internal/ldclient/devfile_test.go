@@ -32,10 +32,10 @@ func TestDevFlagsFile(t *testing.T) {
 	}
 	prm := ldcontext.NewBuilder("c1").Kind("agent").SetString("customId", "prm-agent-001").Build()
 	other := ldcontext.NewBuilder("c2").Kind("agent").Build()
-	if got := variation(prm); got != "gpt-5-4-mini-cheap" {
+	if got := variation(prm); got != "claude-haiku-cheap" {
 		t.Errorf("prm agent got %q", got)
 	}
-	if got := variation(other); got != "gpt-5-4-default" {
+	if got := variation(other); got != "claude-sonnet-default" {
 		t.Errorf("other agent got %q", got)
 	}
 }

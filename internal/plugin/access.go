@@ -94,7 +94,14 @@ func (c *Config) access(k kongAPI, d deps) {
 		_ = k.SetUpstreamHeader("x-ld-model", rr.Model)
 	}
 
-	stash, err := tracking.Encode(tracking.Stash{TrackData: td, Context: userCtx})
+	cid, cidSource := k.Header(c.ConversationIDHeader), "header"
+	if cid == "" {
+		cid, cidSource = tracking.DeriveConversationID(userCtx.FullyQualifiedKey(), body), "derived"
+	}
+	stash, err := tracking.Encode(tracking.Stash{
+		TrackData: td, Context: userCtx, TraceParent: k.Header("traceparent"),
+		ConversationID: cid, ConversationIDSource: cidSource, CaptureContent: c.CaptureContent,
+	})
 	if err == nil {
 		err = k.SetShared(SharedKey, stash)
 	}

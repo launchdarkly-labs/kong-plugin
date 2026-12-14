@@ -4,7 +4,7 @@ import "testing"
 
 // Shape of kong.log.serialize() with ai-proxy analytics (trimmed).
 const proxyLog = `{
-  "response": {"status": 200},
+  "response": {"status": 200}, "started_at": 1797264000000,
   "latencies": {"proxy": 812, "kong": 4, "request": 820},
   "ai": {
     "proxy": {
@@ -21,7 +21,7 @@ func TestParseProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Usage{Status: 200, InputTokens: 120, OutputTokens: 30, TotalTokens: 150, LatencyMs: 790,
-		Provider: "azure", ResponseModel: "gpt-5.4-2026-03-17", FoundAI: true}
+		Provider: "azure", ResponseModel: "gpt-5.4-2026-03-17", RequestModel: "gpt-5.4", FoundAI: true, StartedAtMs: 1797264000000, RequestMs: 820}
 	if u != want {
 		t.Errorf("got %+v\nwant %+v", u, want)
 	}
