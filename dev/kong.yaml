@@ -1,0 +1,49 @@
+# Local DB-less config: /llm -> key-auth -> launchdarkly-ai-config -> ai-proxy -> OpenAI.
+#
+# Uses OSS ai-proxy so it runs without an Enterprise license. ai-proxy rejects
+# a body model that differs from config.model.name, so the model name is
+# templated from the x-ld-model header the plugin sets. In production use
+# ai-proxy-advanced with model_alias instead (see README).
+_format_version: "3.0"
+
+consumers:
+  - username: prm-agent
+    custom_id: prm-agent-001
+    tags: [prm]
+    keyauth_credentials:
+      - key: prm-agent-key
+  - username: uais-agent
+    keyauth_credentials:
+      - key: uais-agent-key
+
+services:
+  - name: llm
+    url: https://api.openai.com
+    routes:
+      - name: llm
+        paths: [/llm]
+        protocols: [http, https]
+        https_redirect_status_code: 426
+    plugins:
+      - name: key-auth
+      - name: launchdarkly-ai-config
+        config:
+          ai_config_key: gateway-llm
+          user_key_header: x-user-id
+          context_attribute_headers:
+            x-agent-team: team
+          template_variable_headers:
+            x-agent-team: team
+          set_upstream_headers: true
+      - name: ai-proxy
+        config:
+          route_type: llm/v1/chat
+          logging:
+            log_statistics: true   # required: fills the "ai" block the plugin reads in Log
+            log_payloads: false
+          auth:
+            header_name: Authorization
+            header_value: "{vault://env/openai-auth-header}"   # OPENAI_AUTH_HEADER, built from dev/.env
+          model:
+            provider: openai
+            name: $(headers.x-ld-model)   # the model the LaunchDarkly variation chose

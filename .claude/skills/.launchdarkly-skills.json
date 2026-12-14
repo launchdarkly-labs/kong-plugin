@@ -1,0 +1,35 @@
+{
+  "entries": {
+    "evidence-ledger/SKILL.md": {
+      "key": "evidence-ledger",
+      "sha256": "026c0a768c46540698078335c8158874a4c47a4c1d2d28c02cd2933cc02ba9b9",
+      "version": 1,
+      "writtenAt": "2026-12-14T15:51:03Z"
+    },
+    "gap-analysis/SKILL.md": {
+      "key": "gap-analysis",
+      "sha256": "5ddc6d8300b109a0a473c2a887e44f0ba3bd945be9295d40f92dfdfd1b4f3251",
+      "version": 1,
+      "writtenAt": "2026-12-14T15:51:03Z"
+    },
+    "gherkin-writer/SKILL.md": {
+      "key": "gherkin-writer",
+      "sha256": "a71095d02001b39845e0588d327c3f04ae8a15674516386f43976c6180a623aa",
+      "version": 2,
+      "writtenAt": "2026-12-14T15:51:03Z"
+    },
+    "spec-recovery/SKILL.md": {
+      "key": "spec-recovery",
+      "sha256": "77c67faa7faf7f7c4654456567eade9a48cdc115b8b8a90abe263db0197d9127",
+      "version": 1,
+      "writtenAt": "2026-12-14T15:51:03Z"
+    },
+    "spec-review/SKILL.md": {
+      "key": "spec-review",
+      "sha256": "2407c5329bb1a6de72745db1c6b352c1bfe5173f083859853c72b14b44e5cfe2",
+      "version": 1,
+      "writtenAt": "2026-12-14T15:51:03Z"
+    }
+  },
+  "manifestVersion": 1
+}

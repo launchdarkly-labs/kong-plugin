@@ -1,0 +1,34 @@
+package plugin
+
+import (
+	"kong-plugin-launchdarkly-ai/internal/tracking"
+	"kong-plugin-launchdarkly-ai/internal/usage"
+)
+
+// log runs after the response has been sent: it never affects the client and
+// only reports what Kong's AI analytics observed.
+func (c *Config) log(k kongAPI, d deps) {
+	raw, err := k.Shared(SharedKey)
+	if err != nil || raw == "" {
+		return // Access did not evaluate a config for this request
+	}
+	st, err := tracking.Decode(raw)
+	if err != nil {
+		k.Warn("launchdarkly-ai-config: bad shared state: ", err.Error())
+		return
+	}
+	serialized, err := k.Serialize()
+	if err != nil {
+		k.Warn("launchdarkly-ai-config: could not serialize log entry: ", err.Error())
+		return
+	}
+	u, err := usage.Parse(serialized)
+	if err != nil {
+		k.Warn("launchdarkly-ai-config: could not parse log entry: ", err.Error())
+		return
+	}
+	if u.Provider != "" && st.TrackData.ProviderName == "" {
+		st.TrackData.ProviderName = u.Provider
+	}
+	tracking.Report(d.sink, st, u)
+}

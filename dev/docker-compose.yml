@@ -1,0 +1,29 @@
+# Local end-to-end stack: Kong 3.16 + launchdarkly-ai-config + ai-proxy -> OpenAI.
+#
+# Secrets come from dev/.env (gitignored): LD_SDK_KEY, OPENAI_API_KEY.
+# Set LD_DATA_FILE=/dev-config/flags.json in dev/.env to run LaunchDarkly offline.
+#
+#   docker compose -f dev/docker-compose.yml up --build -d
+services:
+  kong:
+    build:
+      context: ..
+      args:
+        KONG_IMAGE: ${KONG_IMAGE:-kong/kong-gateway:3.16.0.0}
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /dev-config/kong.yaml
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      KONG_ADMIN_LISTEN: 0.0.0.0:8001
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_LOG_LEVEL: info
+      LD_SDK_KEY: ${LD_SDK_KEY:-}
+      LD_DATA_FILE: ${LD_DATA_FILE:-}
+      # Read by kong.yaml through Kong's env vault: {vault://env/openai-auth-header}
+      OPENAI_AUTH_HEADER: Bearer ${OPENAI_API_KEY:?set OPENAI_API_KEY in dev/.env}
+    volumes:
+      - ./kong.yaml:/dev-config/kong.yaml:ro
+      - ./flags.json:/dev-config/flags.json:ro
+    ports:
+      - "8000:8000"
+      - "8001:8001"

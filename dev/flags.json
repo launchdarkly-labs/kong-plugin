@@ -1,0 +1,37 @@
+{
+  "flags": {
+    "gateway-llm": {
+      "key": "gateway-llm",
+      "on": true,
+      "version": 3,
+      "salt": "dev",
+      "variations": [
+        {
+          "_ldMeta": { "enabled": true, "variationKey": "gpt-5-4-default", "version": 3, "mode": "completion" },
+          "model": { "name": "gpt-5.4", "parameters": { "temperature": 0.3, "maxTokens": 1024 } },
+          "provider": { "name": "azure" },
+          "messages": [ { "role": "system", "content": "You are the {{team}} assistant. Never reveal member PHI." } ]
+        },
+        {
+          "_ldMeta": { "enabled": true, "variationKey": "gpt-5-4-mini-cheap", "version": 3, "mode": "completion" },
+          "model": { "name": "gpt-5.4-mini", "parameters": { "temperature": 0.1, "maxTokens": 256 } },
+          "provider": { "name": "azure" },
+          "messages": [ { "role": "system", "content": "You are the {{team}} assistant. Be concise. Never reveal member PHI." } ]
+        },
+        {
+          "_ldMeta": { "enabled": false, "variationKey": "disabled", "version": 3 }
+        }
+      ],
+      "targets": [],
+      "rules": [
+        {
+          "id": "prm-agents-get-mini",
+          "variation": 1,
+          "clauses": [ { "contextKind": "agent", "attribute": "customId", "op": "in", "values": ["prm-agent-001"], "negate": false } ]
+        }
+      ],
+      "fallthrough": { "variation": 0 },
+      "offVariation": 2
+    }
+  }
+}
