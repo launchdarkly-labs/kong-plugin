@@ -11,6 +11,7 @@ import (
 
 	"kong-plugin-launchdarkly-ai/internal/ldctx"
 	"kong-plugin-launchdarkly-ai/internal/rewrite"
+	"kong-plugin-launchdarkly-ai/internal/shadow"
 	"kong-plugin-launchdarkly-ai/internal/tracking"
 )
 
@@ -18,7 +19,23 @@ import (
 // against an unexpected stall inside the SDK.
 const inspectTimeout = 250 * time.Millisecond
 
+// defaultShadowAuthHeaders are forwarded on shadow loopback requests so Kong
+// auth plugins (key-auth, jwt, oidc, etc.) authenticate the loopback call.
+var defaultShadowAuthHeaders = []string{"authorization", "apikey", "x-api-key"}
+
 func (c *Config) access(k kongAPI, d deps) {
+	if token := k.Header(shadow.TokenHeader); token != "" {
+		// Strip the internal loopback token unconditionally so it never leaks
+		// to an upstream provider. If it matches this process's secret, this
+		// request is a shadow loopback call whose body and x-ld-model are
+		// already rewritten; let it pass straight to ai-proxy without
+		// re-evaluating LaunchDarkly or recording primary metrics.
+		_ = k.ClearUpstreamHeader(shadow.TokenHeader)
+		if shadow.IsLoopbackToken(token) {
+			return
+		}
+	}
+
 	body, err := k.RawBody()
 	if err != nil {
 		// Usually a body larger than client_body_buffer_size.
@@ -47,7 +64,8 @@ func (c *Config) access(k kongAPI, d deps) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), inspectTimeout)
 	defer cancel()
-	res, err := d.inspect(ctx, c.AIConfigKey, userCtx)
+	eval, err := d.evaluate(ctx, c.AIConfigKey, userCtx)
+	res := eval.Inspect
 	switch {
 	case errors.Is(err, aiserver.ErrConfigDisabled), err == nil && !res.Enabled:
 		c.disabled(k)
@@ -64,12 +82,13 @@ func (c *Config) access(k kongAPI, d deps) {
 	for name, v := range headerValues(k, c.TemplateVariableHeaders) {
 		vars[name] = v
 	}
-	newBody, rr, err := rewrite.Apply(body, res.Config, rewrite.Options{
+	rewriteOpts := rewrite.Options{
 		MessagesMode:  c.MessagesMode,
 		ParamsMode:    c.ParamsMode,
 		OverrideModel: !c.PreserveClientModel,
 		Variables:     vars,
-	})
+	}
+	newBody, rr, err := rewrite.Apply(body, res.Config, rewriteOpts)
 	if err != nil {
 		c.fail(k, "could not apply AI Config to request", err)
 		return
@@ -98,8 +117,9 @@ func (c *Config) access(k kongAPI, d deps) {
 	if cid == "" {
 		cid, cidSource = tracking.DeriveConversationID(userCtx.FullyQualifiedKey(), body), "derived"
 	}
+	traceParent := k.Header("traceparent")
 	stash, err := tracking.Encode(tracking.Stash{
-		TrackData: td, Context: userCtx, TraceParent: k.Header("traceparent"),
+		TrackData: td, Context: userCtx, TraceParent: traceParent,
 		ConversationID: cid, ConversationIDSource: cidSource, CaptureContent: c.CaptureContent,
 	})
 	if err == nil {
@@ -107,7 +127,51 @@ func (c *Config) access(k kongAPI, d deps) {
 	}
 	if err != nil {
 		k.Warn("launchdarkly-ai-config: metrics disabled for this request: ", err.Error())
+		return
 	}
+
+	if d.store != nil && eval.ShadowConfig != nil {
+		tasks := shadow.SelectTasks(eval, shadow.SelectInput{
+			ConfigKey:      c.AIConfigKey,
+			PrimaryRunID:   td.RunID,
+			PrimaryVarKey:  td.VariationKey,
+			UserContext:    userCtx,
+			OriginalBody:   body,
+			Variables:      vars,
+			ConversationID: cid,
+		})
+		if len(tasks) > 0 {
+			targetURL, hostHeader := shadow.TargetURL(k.Scheme(), k.Host(), k.Port(), k.PathWithQuery())
+			origCopy := append([]byte(nil), body...)
+			if !d.store.Put(td.RunID, shadow.Job{
+				Tasks:                tasks,
+				OriginalBody:         origCopy,
+				TargetURL:            targetURL,
+				Host:                 hostHeader,
+				AuthHeaders:          collectAuthHeaders(k),
+				RewriteOpts:          rewriteOpts,
+				SetUpstreamHeaders:   c.SetUpstreamHeaders,
+				TraceParent:          traceParent,
+				ConversationID:       cid,
+				ConversationIDSource: cidSource,
+				CaptureContent:       c.CaptureContent,
+				PrimaryVariationKey:  td.VariationKey,
+				PrimaryRunID:         td.RunID,
+			}) {
+				k.Warn("launchdarkly-ai-config: shadow queue full; skipping shadow test for this request")
+			}
+		}
+	}
+}
+
+func collectAuthHeaders(k kongAPI) map[string]string {
+	out := map[string]string{}
+	for _, h := range defaultShadowAuthHeaders {
+		if v := k.Header(h); v != "" {
+			out[h] = v
+		}
+	}
+	return out
 }
 
 // disabled applies on_disabled: the variation is off for this context.

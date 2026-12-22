@@ -102,3 +102,70 @@ func TestEmitSpanWithoutCaptureHasNoContent(t *testing.T) {
 		}
 	}
 }
+
+func TestEmitShadowSpan(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec)))
+
+	agent := ldcontext.NewBuilder("c-1").Kind("agent").Build()
+	start := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	EmitShadowSpan(ShadowSpanInput{
+		TrackData: aiserver.TrackData{
+			RunID: "run-primary-1", ConfigKey: "gateway-llm", VariationKey: "claude-haiku-shadow",
+			Version: 4, ModelName: "claude-haiku-5-5", ProviderName: "anthropic",
+		},
+		Context:              agent,
+		TraceParent:          "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+		ConversationID:       "conv-42",
+		ConversationIDSource: "header",
+		CaptureContent:       false,
+		ShadowRequestID:      "shadow-1",
+		PrimaryVariationKey:  "claude-sonnet-default",
+		Start:                start,
+		End:                  start.Add(400 * time.Millisecond),
+		Usage: usage.Usage{
+			Status: 200, InputTokens: 20, OutputTokens: 10, TotalTokens: 30,
+			LatencyMs: 400, Provider: "anthropic", ResponseModel: "claude-haiku-5-5",
+			RequestPayload:  `{"messages":[{"role":"user","content":"secret"}]}`,
+			ResponsePayload: `{"id":"msg_s1","choices":[{"message":{"role":"assistant","content":"reply"},"finish_reason":"stop"}]}`,
+		},
+	})
+
+	spans := rec.Ended()
+	if len(spans) != 1 {
+		t.Fatalf("want 1 shadow span, got %d", len(spans))
+	}
+	s := spans[0]
+	if len(s.Events()) != 0 {
+		t.Errorf("shadow root span must not emit feature_flag event, got %v", s.Events())
+	}
+	got := map[attribute.Key]attribute.Value{}
+	for _, a := range s.Attributes() {
+		got[a.Key] = a.Value
+	}
+	for k, want := range map[string]any{
+		"launchdarkly.operation.type":               "gen_ai",
+		"launchdarkly.config.key":                   "gateway-llm",
+		"launchdarkly.variation.key":                "claude-haiku-shadow",
+		"launchdarkly.run.id":                       "run-primary-1",
+		"launchdarkly.is_shadow":                    true,
+		"launchdarkly.shadow.request.id":            "shadow-1",
+		"launchdarkly.shadow.primary.variation.key": "claude-sonnet-default",
+		"gen_ai.usage.input_tokens":                 int64(20),
+		"gen_ai.usage.output_tokens":                int64(10),
+		"gen_ai.conversation.id":                    "conv-42",
+		"context.contextKeys.agent":                 "c-1",
+	} {
+		if v, ok := got[attribute.Key(k)]; !ok || v.AsInterface() != want {
+			t.Errorf("%s = %v (present %v), want %v", k, v.AsInterface(), ok, want)
+		}
+	}
+	for k := range got {
+		if len(k) >= 5 && k[:5] == "http." {
+			t.Errorf("shadow span must not carry HTTP attributes: %s", k)
+		}
+		if k == "gen_ai.input.messages" || k == "gen_ai.output.messages" {
+			t.Errorf("shadow span must not capture content when off: %s", k)
+		}
+	}
+}

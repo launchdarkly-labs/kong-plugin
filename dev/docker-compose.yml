@@ -22,8 +22,10 @@ services:
       KONG_LOG_LEVEL: info
       LD_SERVICE_NAME: kong-ai-gateway-local   # service.name on LLM traces
       LD_ENVIRONMENT: test
-      # Read by kong.yaml through Kong's env vault: {vault://env/anthropic-api-key}
+      LD_SHADOW_UPSTREAM_URL: http://127.0.0.1:8000/_shadow/{provider}
+      # Read by kong.yaml through Kong's env vault: {vault://env/anthropic-api-key} / {vault://env/openai-auth-header}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY in dev/.env}
+      OPENAI_AUTH_HEADER: "Bearer ${OPENAI_API_KEY:-}"
     volumes:
       - ./kong.yaml:/dev-config/kong.yaml:ro
       - ./flags.json:/dev-config/flags.json:ro

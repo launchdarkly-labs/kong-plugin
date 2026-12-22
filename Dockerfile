@@ -24,7 +24,7 @@ ENV KONG_PLUGINS=bundled,launchdarkly-ai-config \
     KONG_PLUGINSERVER_LAUNCHDARKLY_AI_CONFIG_QUERY_CMD="/usr/local/bin/launchdarkly-ai-config -dump" \
     KONG_NGINX_HTTP_CLIENT_BODY_BUFFER_SIZE=1m \
     LD_SERVICE_NAME=kong-ai-gateway \
-    KONG_NGINX_MAIN_ENV="LD_SDK_KEY; env LD_BASE_URI; env LD_STREAM_URI; env LD_EVENTS_URI; env LD_INIT_TIMEOUT; env LD_DATA_FILE; env OTEL_EXPORTER_OTLP_ENDPOINT; env LD_SERVICE_NAME; env LD_ENVIRONMENT"
+    KONG_NGINX_MAIN_ENV="LD_SDK_KEY; env LD_BASE_URI; env LD_STREAM_URI; env LD_EVENTS_URI; env LD_INIT_TIMEOUT; env LD_DATA_FILE; env OTEL_EXPORTER_OTLP_ENDPOINT; env LD_SERVICE_NAME; env LD_ENVIRONMENT; env LD_SHADOW_UPSTREAM_URL"
 # nginx strips the environment from worker processes (which start the plugin
 # server) unless each variable is declared with an `env` directive; the line
 # above injects `env LD_SDK_KEY; env LD_BASE_URI; ...` into nginx.conf.

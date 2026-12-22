@@ -6,11 +6,11 @@ import (
 	"os"
 
 	"github.com/Kong/go-pdk"
-	"github.com/launchdarkly/go-ai-sdk/aiserver"
 	"github.com/launchdarkly/go-sdk-common/v3/ldcontext"
 
 	"kong-plugin-launchdarkly-ai/internal/ldclient"
 	"kong-plugin-launchdarkly-ai/internal/ldctx"
+	"kong-plugin-launchdarkly-ai/internal/shadow"
 	"kong-plugin-launchdarkly-ai/internal/tracking"
 )
 
@@ -22,6 +22,11 @@ type kongAPI interface {
 	Consumer() *ldctx.Consumer
 	SetUpstreamBody(body []byte) error
 	SetUpstreamHeader(name, value string) error
+	ClearUpstreamHeader(name string) error
+	PathWithQuery() string
+	Host() string
+	Scheme() string
+	Port() int
 	SetShared(key, value string) error
 	Shared(key string) (string, error)
 	Exit(status int, body []byte)
@@ -33,14 +38,28 @@ type kongAPI interface {
 
 // deps are the process-level collaborators, swappable in tests.
 type deps struct {
-	ready   func() bool
-	inspect func(ctx context.Context, key string, c ldcontext.Context) (aiserver.InspectResult, error)
-	sink    tracking.Sink
-	span    tracking.SpanSink
+	ready    func() bool
+	evaluate func(ctx context.Context, key string, c ldcontext.Context) (shadow.EvalResult, error)
+	sink     tracking.Sink
+	span     tracking.SpanSink
+	store    *shadow.Store
+	shadows  *shadow.Runner
 }
 
+var (
+	defaultShadowStore  = shadow.NewStore()
+	defaultShadowRunner = shadow.NewRunner(nil)
+)
+
 func defaultDeps() deps {
-	return deps{ready: ldclient.Ready, inspect: aiserver.InspectConfig, sink: tracking.DefaultSink, span: tracking.DefaultSpanSink}
+	return deps{
+		ready:    ldclient.Ready,
+		evaluate: shadow.Evaluate,
+		sink:     tracking.DefaultSink,
+		span:     tracking.DefaultSpanSink,
+		store:    defaultShadowStore,
+		shadows:  defaultShadowRunner,
+	}
 }
 
 type pdkAdapter struct{ k *pdk.PDK }
@@ -60,6 +79,25 @@ func (a pdkAdapter) Consumer() *ldctx.Consumer {
 func (a pdkAdapter) SetUpstreamBody(b []byte) error { return a.k.ServiceRequest.SetRawBody(string(b)) }
 func (a pdkAdapter) SetUpstreamHeader(n, v string) error {
 	return a.k.ServiceRequest.SetHeader(n, v)
+}
+func (a pdkAdapter) ClearUpstreamHeader(n string) error {
+	return a.k.ServiceRequest.ClearHeader(n)
+}
+func (a pdkAdapter) PathWithQuery() string {
+	v, _ := a.k.Request.GetPathWithQuery()
+	return v
+}
+func (a pdkAdapter) Host() string {
+	v, _ := a.k.Request.GetHost()
+	return v
+}
+func (a pdkAdapter) Scheme() string {
+	v, _ := a.k.Request.GetScheme()
+	return v
+}
+func (a pdkAdapter) Port() int {
+	v, _ := a.k.Request.GetPort()
+	return v
 }
 func (a pdkAdapter) SetShared(k, v string) error     { return a.k.Ctx.SetShared(k, v) }
 func (a pdkAdapter) Shared(k string) (string, error) { return a.k.Ctx.GetSharedString(k) }

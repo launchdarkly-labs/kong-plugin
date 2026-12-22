@@ -51,3 +51,54 @@ services:
             options:
               anthropic_version: "2023-06-01"
               max_tokens: 1024   # fallback; the variation's max_tokens wins
+
+  # Loopback-only routes used by LD_SHADOW_UPSTREAM_URL=http://127.0.0.1:8000/_shadow/{provider}
+  # so shadow tests can reach both Anthropic and OpenAI on OSS ai-proxy without key-auth.
+  - name: shadow-anthropic
+    url: https://api.anthropic.com
+    routes:
+      - name: shadow-anthropic
+        paths: [/_shadow/anthropic]
+        protocols: [http]
+    plugins:
+      - name: ip-restriction
+        config:
+          allow: [127.0.0.1, "::1"]
+      - name: ai-proxy
+        config:
+          route_type: llm/v1/chat
+          logging:
+            log_statistics: true
+            log_payloads: true
+          auth:
+            header_name: x-api-key
+            header_value: "{vault://env/anthropic-api-key}"
+          model:
+            provider: anthropic
+            name: $(headers.x-ld-model)
+            options:
+              anthropic_version: "2023-06-01"
+              max_tokens: 1024
+
+  - name: shadow-openai
+    url: https://api.openai.com
+    routes:
+      - name: shadow-openai
+        paths: [/_shadow/openai]
+        protocols: [http]
+    plugins:
+      - name: ip-restriction
+        config:
+          allow: [127.0.0.1, "::1"]
+      - name: ai-proxy
+        config:
+          route_type: llm/v1/chat
+          logging:
+            log_statistics: true
+            log_payloads: true
+          auth:
+            header_name: Authorization
+            header_value: "{vault://env/openai-auth-header}"
+          model:
+            provider: openai
+            name: $(headers.x-ld-model)

@@ -11,7 +11,6 @@ import (
 
 	"github.com/Kong/go-pdk/server"
 
-	"kong-plugin-launchdarkly-ai/internal/ldclient"
 	"kong-plugin-launchdarkly-ai/internal/plugin"
 )
 
@@ -19,13 +18,14 @@ func main() {
 	if !isQuery(os.Args[1:]) {
 		plugin.StartLaunchDarkly()
 	}
-	// Flush queued LaunchDarkly events when Kong stops the plugin server.
+	// Cancel running shadow requests and flush queued LaunchDarkly events when
+	// Kong stops the plugin server.
 	go func() {
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 		<-sig
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = ldclient.Shutdown(ctx)
+		_ = plugin.Shutdown(ctx)
 		cancel()
 		os.Exit(0)
 	}()

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/launchdarkly/go-ai-sdk/aiserver"
+	"github.com/launchdarkly/go-sdk-common/v3/ldcontext"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -40,15 +42,6 @@ var DefaultSpanSink SpanSink = EmitSpan
 // The span is timed from Kong's own clock (started_at + latencies.request) and
 // is a child of the caller's trace when the request carried a traceparent.
 func EmitSpan(st Stash, u usage.Usage) {
-	td := st.TrackData
-	model := firstNonEmpty(td.ModelName, u.RequestModel)
-	provider := providerName(firstNonEmpty(u.Provider, td.ProviderName))
-
-	ctx := context.Background()
-	if st.TraceParent != "" {
-		ctx = propagation.TraceContext{}.Extract(ctx, propagation.HeaderCarrier(http.Header{"Traceparent": {st.TraceParent}}))
-	}
-
 	end := time.Now()
 	start := end
 	if u.StartedAtMs > 0 {
@@ -56,6 +49,59 @@ func EmitSpan(st Stash, u usage.Usage) {
 		if u.RequestMs > 0 {
 			end = start.Add(time.Duration(u.RequestMs * float64(time.Millisecond)))
 		}
+	}
+	emitSpan(st, u, start, end, nil)
+}
+
+// ShadowSpanInput carries everything needed to record an OpenTelemetry span
+// for a background shadow LLM call.
+type ShadowSpanInput struct {
+	TrackData            aiserver.TrackData
+	Context              ldcontext.Context
+	TraceParent          string
+	ConversationID       string
+	ConversationIDSource string
+	CaptureContent       bool
+	ShadowRequestID      string
+	PrimaryVariationKey  string
+	Start                time.Time
+	End                  time.Time
+	Usage                usage.Usage
+	Err                  error
+	Cancelled            bool
+}
+
+// EmitShadowSpan records a shadow variation's LLM call as an OpenTelemetry
+// span matching go-ai-sdk's shadow conventions: launchdarkly.is_shadow=true,
+// launchdarkly.shadow.request.id, launchdarkly.shadow.primary.variation.key,
+// shared launchdarkly.run.id, and no feature_flag event.
+func EmitShadowSpan(in ShadowSpanInput) {
+	start, end := in.Start, in.End
+	if start.IsZero() {
+		start = time.Now()
+	}
+	if end.IsZero() {
+		end = time.Now()
+	}
+	st := Stash{
+		TrackData:            in.TrackData,
+		Context:              in.Context,
+		TraceParent:          in.TraceParent,
+		ConversationID:       in.ConversationID,
+		ConversationIDSource: in.ConversationIDSource,
+		CaptureContent:       in.CaptureContent,
+	}
+	emitSpan(st, in.Usage, start, end, &in)
+}
+
+func emitSpan(st Stash, u usage.Usage, start, end time.Time, shadow *ShadowSpanInput) {
+	td := st.TrackData
+	model := firstNonEmpty(td.ModelName, u.RequestModel)
+	provider := providerName(firstNonEmpty(u.Provider, td.ProviderName))
+
+	ctx := context.Background()
+	if st.TraceParent != "" {
+		ctx = propagation.TraceContext{}.Extract(ctx, propagation.HeaderCarrier(http.Header{"Traceparent": {st.TraceParent}}))
 	}
 
 	_, span := otel.Tracer(TracerName).Start(ctx, "chat "+model,
@@ -83,6 +129,13 @@ func EmitSpan(st Stash, u usage.Usage) {
 		attribute.Int("kong.upstream.status", u.Status),
 		attribute.Float64("kong.llm.latency_ms", u.LatencyMs),
 	}
+	if shadow != nil {
+		attrs = append(attrs,
+			attribute.Bool("launchdarkly.is_shadow", true),
+			attribute.String("launchdarkly.shadow.request.id", shadow.ShadowRequestID),
+			attribute.String("launchdarkly.shadow.primary.variation.key", shadow.PrimaryVariationKey),
+		)
+	}
 	if u.TimeToFirstTokenMs > 0 {
 		attrs = append(attrs, attribute.Float64("kong.llm.time_to_first_token_ms", u.TimeToFirstTokenMs))
 	}
@@ -94,11 +147,15 @@ func EmitSpan(st Stash, u usage.Usage) {
 			attribute.String("kong.conversation.id_source", st.ConversationIDSource))
 	}
 	attrs = append(attrs, contentAttributes(st, u)...)
-	eventAttrs := []attribute.KeyValue{
-		attribute.String("feature_flag.key", td.ConfigKey),
-		attribute.String("feature_flag.provider.name", "LaunchDarkly"),
-		attribute.String("feature_flag.result.variant", td.VariationKey),
-		attribute.String("feature_flag.result.value", strconv.Quote(td.VariationKey)),
+
+	var eventAttrs []attribute.KeyValue
+	if shadow == nil {
+		eventAttrs = []attribute.KeyValue{
+			attribute.String("feature_flag.key", td.ConfigKey),
+			attribute.String("feature_flag.provider.name", "LaunchDarkly"),
+			attribute.String("feature_flag.result.variant", td.VariationKey),
+			attribute.String("feature_flag.result.value", strconv.Quote(td.VariationKey)),
+		}
 	}
 	if st.Context.IsDefined() {
 		perKind := map[string]string{}
@@ -106,14 +163,38 @@ func EmitSpan(st Stash, u usage.Usage) {
 			perKind[string(c.Kind())] = c.Key()
 			attrs = append(attrs, attribute.String("context.contextKeys."+string(c.Kind()), c.Key()))
 		}
-		keys, _ := json.Marshal(perKind) // map keys marshal sorted, matching the SDK
-		eventAttrs = append(eventAttrs,
-			attribute.String("feature_flag.context.id", st.Context.FullyQualifiedKey()),
-			attribute.String("feature_flag.contextKeys", string(keys)))
+		if shadow == nil {
+			keys, _ := json.Marshal(perKind) // map keys marshal sorted, matching the SDK
+			eventAttrs = append(eventAttrs,
+				attribute.String("feature_flag.context.id", st.Context.FullyQualifiedKey()),
+				attribute.String("feature_flag.contextKeys", string(keys)))
+		}
 	}
 	span.SetAttributes(attrs...)
-	span.AddEvent("feature_flag", trace.WithAttributes(eventAttrs...), trace.WithTimestamp(start))
-	if u.Status >= 400 || u.Status == 0 {
+	if shadow == nil {
+		span.AddEvent("feature_flag", trace.WithAttributes(eventAttrs...), trace.WithTimestamp(start))
+	}
+	switch {
+	case shadow != nil && shadow.Cancelled:
+		span.SetAttributes(
+			attribute.String("error.type", "cancelled"),
+			attribute.Bool("launchdarkly.run.cancelled", true),
+		)
+		msg := "cancelled"
+		if shadow.Err != nil {
+			span.RecordError(shadow.Err)
+			msg = shadow.Err.Error()
+		}
+		span.SetStatus(codes.Error, msg)
+	case shadow != nil && shadow.Err != nil:
+		errType := "error"
+		if u.Status >= 400 {
+			errType = strconv.Itoa(u.Status)
+		}
+		span.SetAttributes(attribute.String("error.type", errType))
+		span.RecordError(shadow.Err)
+		span.SetStatus(codes.Error, shadow.Err.Error())
+	case u.Status >= 400 || u.Status == 0:
 		span.SetAttributes(attribute.String("error.type", strconv.Itoa(u.Status)))
 		span.SetStatus(codes.Error, "upstream status "+strconv.Itoa(u.Status))
 	}

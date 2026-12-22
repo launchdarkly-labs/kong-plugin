@@ -66,6 +66,23 @@ curl localhost:8000/llm -H 'apikey: <consumer key>' -H 'content-type: applicatio
 
 Metrics appear on the AI Config's **Monitoring** tab, and traces under **Observability → LLM**.
 
+## Shadow testing
+
+Shadow testing works automatically with no plugin configuration changes. Attach a shadow test to a
+targeting rule or fallthrough in LaunchDarkly: after each successful primary response, sampled
+shadow variations (and any attached judges) run in the background via a non-streaming loopback
+request through Kong (with tools stripped), reporting `$ld:ai-shadow:*` metrics and shadow spans
+(`launchdarkly.is_shadow = true`) linked to the primary `runId`.
+
+For cross-provider shadow tests (or when `key-auth` has `hide_credentials: true`), use
+`ai-proxy-advanced` with a target `model_alias` for each variation's model, or set
+`LD_SHADOW_UPSTREAM_URL` (optionally with a `{provider}` placeholder, e.g.
+`http://127.0.0.1:8000/_shadow/{provider}` as in `dev/`) to route shadows to loopback provider
+routes.
+
+See [SHADOW_EVALS.md](SHADOW_EVALS.md) for a screenshot walkthrough of configuring shadow tests
+and monitoring in the LaunchDarkly console.
+
 ## Options
 
 All plugin fields and their defaults are in

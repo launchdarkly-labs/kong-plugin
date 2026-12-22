@@ -2,6 +2,8 @@
 package plugin
 
 import (
+	"context"
+
 	"github.com/Kong/go-pdk"
 
 	"kong-plugin-launchdarkly-ai/internal/ldclient"
@@ -64,6 +66,12 @@ func New() interface{} {
 
 // StartLaunchDarkly starts the shared LaunchDarkly client in the background.
 func StartLaunchDarkly() { ldclient.Start(slogger()) }
+
+// Shutdown cancels in-flight shadow requests and flushes LaunchDarkly events.
+func Shutdown(ctx context.Context) error {
+	defaultShadowRunner.Shutdown(ctx)
+	return ldclient.Shutdown(ctx)
+}
 
 // withDefaults fills empty string fields. schema.lua carries the same defaults
 // for Konnect, but on-prem Kong uses the `-dump` schema, which has none.
